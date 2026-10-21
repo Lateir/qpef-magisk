@@ -38,43 +38,44 @@ function writeDirection(pointer, yaw, pitch, norm) {
   pointer.add(0x308).writeFloat(Math.cos(h) * Math.cos(v) * norm);
 }
 
-const listener = Interceptor.attach(engine.base.add(0xB1F3E8), {
-  onEnter() {
-    if (!active) return;
-    const eye = this.context.x19;
-    const tag = eye.readU32() & 0xff;
-    if (tag === 0) {
-      first = eye;
-      firstThread = this.threadId;
-      firstMs = Date.now();
-      return;
-    }
-    if (tag !== 1 || first === null || firstThread !== this.threadId ||
-        Date.now() - firstMs > 2 || eye.add(0x30c).readU8() !== 1 ||
-        first.add(0x30c).readU8() !== 1) {
-      skipped++;
-      first = null;
-      return;
-    }
-    const left = direction(first), right = direction(eye);
-    if (left === null || right === null) {
-      skipped++;
-      first = null;
-      return;
-    }
-    leftIn.writeDouble(left.yaw); leftIn.add(8).writeDouble(left.pitch);
-    rightIn.writeDouble(right.yaw); rightIn.add(8).writeDouble(right.pitch);
-    update(state, leftIn, rightIn, Date.now() / 1000, leftOut, rightOut);
-    const ly = leftOut.readDouble(), lp = leftOut.add(8).readDouble();
-    const ry = rightOut.readDouble(), rp = rightOut.add(8).readDouble();
-    writeDirection(first, ly, lp, left.norm);
-    writeDirection(eye, ry, rp, right.norm);
-    pairs++;
-    if (Math.abs(ly - left.yaw) + Math.abs(ry - right.yaw) +
-        Math.abs(lp - left.pitch) + Math.abs(rp - right.pitch) > 0.001) changed++;
-    if (pairs % 3600 === 0) send({pairs, changed, skipped});
-    first = null;
+// This address is inside the function, after its original LR was saved.
+// Use an instruction probe: a call listener would retain invocation records
+// because the epilogue restores LR and bypasses Frida's return trampoline.
+const listener = Interceptor.attach(engine.base.add(0xB1F3E8), function () {
+  if (!active) return;
+  const eye = this.context.x19;
+  const tag = eye.readU32() & 0xff;
+  if (tag === 0) {
+    first = eye;
+    firstThread = this.threadId;
+    firstMs = Date.now();
+    return;
   }
+  if (tag !== 1 || first === null || firstThread !== this.threadId ||
+      Date.now() - firstMs > 2 || eye.add(0x30c).readU8() !== 1 ||
+      first.add(0x30c).readU8() !== 1) {
+    skipped++;
+    first = null;
+    return;
+  }
+  const left = direction(first), right = direction(eye);
+  if (left === null || right === null) {
+    skipped++;
+    first = null;
+    return;
+  }
+  leftIn.writeDouble(left.yaw); leftIn.add(8).writeDouble(left.pitch);
+  rightIn.writeDouble(right.yaw); rightIn.add(8).writeDouble(right.pitch);
+  update(state, leftIn, rightIn, Date.now() / 1000, leftOut, rightOut);
+  const ly = leftOut.readDouble(), lp = leftOut.add(8).readDouble();
+  const ry = rightOut.readDouble(), rp = rightOut.add(8).readDouble();
+  writeDirection(first, ly, lp, left.norm);
+  writeDirection(eye, ry, rp, right.norm);
+  pairs++;
+  if (Math.abs(ly - left.yaw) + Math.abs(ry - right.yaw) +
+      Math.abs(lp - left.pitch) + Math.abs(rp - right.pitch) > 0.001) changed++;
+  if (pairs % 3600 === 0) send({pairs, changed, skipped});
+  first = null;
 });
 
 rpc.exports = {
